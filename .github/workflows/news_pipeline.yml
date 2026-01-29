@@ -1,0 +1,53 @@
+name: News Pipeline
+
+on:
+  schedule:
+    # UTC 23:00 = JST 08:00
+    - cron: '0 23 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fetch-and-generate:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Fetch news
+        run: python fetch_news.py
+
+      - name: Check for new articles
+        id: check_news
+        run: |
+          if git diff --quiet raw_news.md 2>/dev/null; then
+            echo "has_new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_new=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Generate script
+        if: steps.check_news.outputs.has_new == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python generate_script.py
+
+      - name: Commit and push changes
+        if: steps.check_news.outputs.has_new == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add raw_news.md scripts/
+          git commit -m "auto: update news and script $(date -u +%Y-%m-%d)"
+          git push
